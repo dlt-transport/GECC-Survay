@@ -70,6 +70,71 @@
     const gasBridgeScript = `
       <script>
         window.GAS_EXEC_URL = "${GAS_EXEC_URL}";
+        window.GECC_TARGET_PAGE = "${targetPage}";
+
+        // ระบบเล่นเสียงขอบคุณหลังส่งแบบประเมินสำเร็จ (รองรับ Android และ iOS LINE WebView)
+        var SURVEY_THANKS_URL = "https://dlt-transport.github.io/sound/sound-survay-thanks.wav";
+        var SILENT_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+        var thanksPlayer = new Audio();
+        thanksPlayer.preload = "auto";
+        var thanksUnlocked = false;
+        var thanksUnlocking = false;
+        var lastThanksPlayMs = 0;
+
+        function unlockSurveyThanksAudio() {
+          if (thanksUnlocked || thanksUnlocking) return;
+          thanksUnlocking = true;
+          thanksPlayer.src = SILENT_WAV;
+          thanksPlayer.muted = true;
+          var p = thanksPlayer.play();
+          if (p && typeof p.then === "function") {
+            p.then(function() {
+              if (thanksPlayer.src === SILENT_WAV) {
+                thanksPlayer.pause();
+                thanksPlayer.currentTime = 0;
+              }
+              thanksPlayer.muted = false;
+              thanksUnlocked = true;
+              thanksUnlocking = false;
+            }).catch(function() {
+              thanksPlayer.muted = false;
+              thanksUnlocking = false;
+            });
+          } else {
+            thanksUnlocking = false;
+          }
+        }
+
+        window.playSurveyThanksSound = function() {
+          try {
+            var now = Date.now();
+            if (now - lastThanksPlayMs < 3000) return;
+            lastThanksPlayMs = now;
+            thanksPlayer.pause();
+            thanksPlayer.muted = false;
+            thanksPlayer.src = SURVEY_THANKS_URL;
+            thanksPlayer.currentTime = 0;
+            var p = thanksPlayer.play();
+            if (p && typeof p.then === "function") {
+              p.catch(function() {});
+            }
+          } catch (e) {}
+        };
+
+        function isSurveySubmitAction(actionName) {
+          if (window.GECC_TARGET_PAGE !== "survey") return false;
+          var a = String(actionName || "").trim();
+          if (!a) return false;
+          if (/^(get|load|fetch|list|check|read|init|track|bind|ping|delete|remove)/i.test(a)) return false;
+          return /^(submit|save|record|send|insert|add|post|create|process)/i.test(a) || /(survey|feedback|rating|score|vote|response)/i.test(a);
+        }
+
+        if (window.GECC_TARGET_PAGE === "survey") {
+          ["touchstart", "pointerdown", "click"].forEach(function(evt) {
+            document.addEventListener(evt, unlockSurveyThanksAudio, { passive: true });
+          });
+        }
+
         function createGasRunner(successHandler, failureHandler) {
           const callServer = function(action, args) {
             fetch(window.GAS_EXEC_URL, {
@@ -82,8 +147,15 @@
               if (res && res.__gasError) {
                 if (failureHandler) failureHandler(new Error(res.message || "เกิดข้อผิดพลาดจากเซิร์ฟเวอร์"));
               } else if (res && res.__gasOk) {
-                if (successHandler) successHandler(res.data);
+                var okData = res.data;
+                if (isSurveySubmitAction(action) && !(okData && (okData.success === false || okData.ok === false || okData.error))) {
+                  window.playSurveyThanksSound();
+                }
+                if (successHandler) successHandler(okData);
               } else {
+                if (isSurveySubmitAction(action) && !(res && (res.success === false || res.ok === false || res.error))) {
+                  window.playSurveyThanksSound();
+                }
                 if (successHandler) successHandler(res);
               }
             })
